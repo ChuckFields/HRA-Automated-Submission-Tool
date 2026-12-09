@@ -637,6 +637,15 @@
     });
   }
 
+  // Closing the app window shuts the whole tool down, so warn if a job is still going.
+  window.addEventListener('beforeunload', (e) => {
+    const live = state.jobs.find((j) => ['queued', 'running', 'waiting_for_user'].includes(j.status));
+    if (live) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
   function connectEvents() {
     const es = new EventSource('/api/events');
     es.onmessage = (ev) => {

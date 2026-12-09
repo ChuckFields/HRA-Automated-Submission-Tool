@@ -1,5 +1,6 @@
-import { exec } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import Fastify from 'fastify';
 import { db } from './db/db.js';
 import { failStaleJobs } from './db/repo.js';
@@ -8,24 +9,156 @@ import { fetchEobsJob } from './jobs/fetchEobs.js';
 import { syncSummitJob } from './jobs/syncSummit.js';
 import { prefillJob } from './jobs/prefill.js';
 import { exploreJob } from './jobs/explore.js';
-import { IS_SEA } from './util/paths.js';
+import { DATA_DIR, IS_SEA } from './util/paths.js';
 import { registerApi } from './routes/api.js';
 import { getAsset } from './web/assets.js';
-import { DATA_DIR } from './util/paths.js';
+import {
+  APP_ID,
+  acquireInstanceLock,
+  appState,
+  cleanupAppProfiles,
+  focusAppWindowWithRetry,
+  lifecycle,
+  openAppWindow,
+  openDefaultBrowser,
+  processAlive,
+  type AppWindow,
+} from './app/window.js';
+
+const DEFAULT_PORT = 3210;
+
+/**
+ * The packaged exe behaves like a desktop app: it opens its own window and quits when that window closes.
+ * HRA_APP_WINDOW=1 gives the dev server the same behaviour; HRA_NO_OPEN=1 turns it off.
+ */
+const OWNS_WINDOW = (IS_SEA || process.env.HRA_APP_WINDOW === '1') && process.env.HRA_NO_OPEN !== '1';
+
+/** The exe has no console window, so keep a log file in the data folder for troubleshooting. */
+function setupFileLog(): void {
+  if (!IS_SEA) return;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const file = path.join(DATA_DIR, 'server.log');
+    try {
+      if (fs.statSync(file).size > 2_000_000) fs.rmSync(file);
+    } catch {
+      /* no log yet */
+    }
+    const format = (a: unknown): string => (a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : JSON.stringify(a));
+    const write = (level: string, args: unknown[]): void => {
+      try {
+        fs.appendFileSync(file, `${new Date().toISOString()} ${level} ${args.map(format).join(' ')}\n`);
+      } catch {
+        /* ignore */
+      }
+    };
+    const origLog = console.log.bind(console);
+    const origErr = console.error.bind(console);
+    console.log = (...a: unknown[]) => {
+      write('INFO', a);
+      try {
+        origLog(...a);
+      } catch {
+        /* no console */
+      }
+    };
+    console.error = (...a: unknown[]) => {
+      write('ERROR', a);
+      try {
+        origErr(...a);
+      } catch {
+        /* no console */
+      }
+    };
+  } catch {
+    /* logging is best effort */
+  }
+}
+
+function portFree(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const s = net.createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+  });
+}
 
 async function freePort(start: number): Promise<number> {
   for (let p = start; p < start + 20; p++) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const s = net.createServer();
-      s.once('error', () => resolve(false));
-      s.listen(p, '127.0.0.1', () => s.close(() => resolve(true)));
-    });
-    if (ok) return p;
+    if (await portFree(p)) return p;
   }
   throw new Error('No free port found');
 }
 
+/** If another copy of this app already owns `port`, describe it so we can hand over to it instead of starting again. */
+async function runningInstance(port: number): Promise<{ url: string; windowPid: number | null } | null> {
+  try {
+    const url = `http://127.0.0.1:${port}`;
+    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { app?: string; window_pid?: number | null };
+    return body.app === APP_ID ? { url, windowPid: body.window_pid ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hand over to the copy that is already running (or still starting): raise its window, or open one if it has none.
+ * Gives up early when `ownerPid` (the lock holder) exits, which is what happens right after its window was closed.
+ */
+async function handOverToRunningInstance(port: number, waitMs: number, ownerPid: number | null = null): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  let existing = await runningInstance(port);
+  while (!existing && Date.now() < deadline) {
+    if (ownerPid && !processAlive(ownerPid)) break;
+    await new Promise((r) => setTimeout(r, 250));
+    existing = await runningInstance(port);
+  }
+  if (!existing) return false;
+  const focused = existing.windowPid ? await focusAppWindowWithRetry(existing.windowPid) : false;
+  console.log(`Already running at ${existing.url}; ${focused ? 'brought its window to the front' : 'opening a window to it'}`);
+  if (!focused && !openAppWindow(existing.url, port, { detached: true })) openDefaultBrowser(existing.url);
+  return true;
+}
+
 async function main(): Promise<void> {
+  setupFileLog();
+  const t0 = Date.now();
+  const since = (): string => `+${Date.now() - t0}ms`;
+  const wantedPort = Number(process.env.PORT) || DEFAULT_PORT;
+  if (OWNS_WINDOW) console.log(`Starting (pid ${process.pid})`);
+
+  let releaseLock: (() => void) | null = null;
+  if (OWNS_WINDOW) {
+    const lock = acquireInstanceLock();
+    if (!lock.acquired) {
+      // Another copy owns the lock. It may still be starting, so give it time to come up before giving up on it.
+      console.log(`Lock held by pid ${lock.ownerPid ?? '?'}; waiting for that copy to answer (${since()})`);
+      if (await handOverToRunningInstance(wantedPort, 15_000, lock.ownerPid)) return;
+      console.log(`That copy is gone or not answering; starting anyway (${since()})`);
+      const retry = acquireInstanceLock();
+      if (retry.acquired) {
+        releaseLock = retry.release;
+        process.on('exit', releaseLock);
+      }
+    } else {
+      releaseLock = lock.release;
+      process.on('exit', releaseLock);
+      console.log(`Lock acquired (${since()})`);
+    }
+    if (!(await portFree(wantedPort))) {
+      console.log(`Port ${wantedPort} is busy (${since()})`);
+      if (await handOverToRunningInstance(wantedPort, 0)) {
+        releaseLock?.();
+        return;
+      }
+      // Most likely the previous copy is still letting go of the port; give it a moment before taking the next one.
+      const until = Date.now() + 5000;
+      while (Date.now() < until && !(await portFree(wantedPort))) await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
   db();
   failStaleJobs();
 
@@ -56,18 +189,65 @@ async function main(): Promise<void> {
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
-    const status = err.statusCode ?? (err.name === "ZodError" ? 400 : 500);
+    const status = err.statusCode ?? (err.name === 'ZodError' ? 400 : 500);
     reply.code(status).send({ error: err.message });
   });
 
-  const port = await freePort(Number(process.env.PORT) || 3210);
+  const port = await freePort(wantedPort);
   await app.listen({ port, host: '127.0.0.1' });
   const url = `http://127.0.0.1:${port}`;
-  console.log(`HRA Automated Submission Tool running at ${url}`);
+  console.log(`2026 HRA Automated Submission Tool running at ${url}${OWNS_WINDOW ? ` (${since()})` : ''}`);
   console.log(`Data folder: ${DATA_DIR}`);
-  if ((IS_SEA || process.env.HRA_OPEN_BROWSER === "1") && process.env.HRA_NO_OPEN !== "1") {
-    exec(`start "" "${url}"`);
+
+  if (!OWNS_WINDOW) {
+    if (process.env.HRA_OPEN_BROWSER === '1') openDefaultBrowser(url);
+    return;
   }
+
+  let win: AppWindow | null = null;
+  lifecycle.onShutdown = async (reason) => {
+    console.log(`Shutting down: ${reason}`);
+    // Let a relaunch proceed straight away; everything below is cleanup.
+    releaseLock?.();
+    releaseLock = null;
+    setTimeout(() => process.exit(0), 8000).unref();
+    const id = runner.currentJobId();
+    if (id !== null) await runner.cancel(id).catch(() => undefined);
+    if (win && win.child.exitCode === null) {
+      try {
+        win.child.kill();
+      } catch {
+        /* already gone */
+      }
+    }
+    // Closing waits for open keep-alive connections; do not let that hold the exit up.
+    await Promise.race([app.close().catch(() => undefined), new Promise((r) => setTimeout(r, 1500))]);
+    if (win) cleanupAppProfiles(null);
+    process.exit(0);
+  };
+
+  win = openAppWindow(url, port);
+  if (win) {
+    const { browser, child, profileDir } = win;
+    appState.windowPid = child.pid ?? null;
+    console.log(`Opened the dashboard in a ${browser.name} app window`);
+    cleanupAppProfiles(profileDir);
+    const startedAt = Date.now();
+    child.on('exit', (code) => {
+      if (Date.now() - startedAt < 3000 && lifecycle.clientCount === 0) {
+        // With a fresh profile this means the browser failed to start at all; show the page some other way.
+        console.log(`${browser.name} exited straight away (code ${code}); opening the default browser instead`);
+        appState.windowPid = null;
+        openDefaultBrowser(url);
+        return;
+      }
+      void lifecycle.shutdown('the app window was closed');
+    });
+  } else {
+    console.log('No Edge or Chrome found; opening the default browser instead');
+    openDefaultBrowser(url);
+  }
+  lifecycle.arm();
 }
 
 main().catch((err) => {

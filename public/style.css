@@ -77,6 +77,8 @@ button.danger:disabled { opacity: .4; }
 
 .banner { margin: 16px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--accent-bg); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
+.callout { margin: 16px 0; padding: 12px 14px; border-radius: 8px; background: var(--accent-bg); border-left: 4px solid var(--primary); }
+.callout.warn { background: var(--warn-bg); border-left-color: var(--warn); }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 16px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 16px; }

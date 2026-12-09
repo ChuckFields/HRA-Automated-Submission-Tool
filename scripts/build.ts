@@ -47,6 +47,35 @@ function playwrightPackageStub(): Plugin {
   };
 }
 
+/**
+ * node.exe is a console program, so the packaged app would drag a black terminal window around with it. Flip the
+ * PE header's Subsystem field from CONSOLE (3) to WINDOWS_GUI (2). Node gives a non-console process a black-hole
+ * stdout, and index.ts writes its log to the data folder instead.
+ */
+function setWindowsGuiSubsystem(exe: string): void {
+  const fd = fs.openSync(exe, 'r+');
+  try {
+    const dos = Buffer.alloc(0x40);
+    fs.readSync(fd, dos, 0, dos.length, 0);
+    if (dos.readUInt16LE(0) !== 0x5a4d) throw new Error('not an MZ executable');
+    const peOffset = dos.readUInt32LE(0x3c);
+    const sig = Buffer.alloc(4);
+    fs.readSync(fd, sig, 0, 4, peOffset);
+    if (sig.toString('latin1') !== String.fromCharCode(0x50, 0x45, 0, 0)) throw new Error('PE signature not found');
+    // Optional header follows the 4-byte signature and 20-byte COFF header; Subsystem is at offset 68 in both PE32 and PE32+.
+    const subsystemOffset = peOffset + 4 + 20 + 68;
+    const field = Buffer.alloc(2);
+    fs.readSync(fd, field, 0, 2, subsystemOffset);
+    const current = field.readUInt16LE(0);
+    if (current !== 3 && current !== 2) throw new Error(`unexpected PE subsystem ${current}`);
+    field.writeUInt16LE(2, 0);
+    fs.writeSync(fd, field, 0, 2, subsystemOffset);
+    console.log(`Set PE subsystem to WINDOWS_GUI (was ${current === 3 ? 'CONSOLE' : 'already GUI'})`);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function main(): Promise<void> {
   try {
     fs.rmSync(dist, { recursive: true, force: true, maxRetries: 3 });
@@ -86,6 +115,8 @@ async function main(): Promise<void> {
   // postject is a CLI; run it through node so no global install is needed.
   const postject = path.join(root, 'node_modules', 'postject', 'dist', 'cli.js');
   execFileSync(process.execPath, [postject, exe, 'NODE_SEA_BLOB', path.join(dist, 'sea-prep.blob'), '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'], { stdio: 'inherit' });
+
+  setWindowsGuiSubsystem(exe);
 
   for (const f of ['sea-prep.blob', 'sea-config.json']) fs.rmSync(path.join(dist, f), { force: true });
   fs.copyFileSync(path.join(root, 'README.md'), path.join(dist, 'README.md'));

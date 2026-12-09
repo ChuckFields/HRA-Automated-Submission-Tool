@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { APP_ID, appState, lifecycle } from '../app/window.js';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -115,12 +116,17 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     reply.raw.write(`data: ${JSON.stringify({ type: 'hello', jobs: listJobRuns(10) })}\n\n`);
     const onEvent = (e: JobEvent) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
     runner.on('event', onEvent);
+    lifecycle.clientConnected();
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 20_000);
     req.raw.on('close', () => {
       runner.off('event', onEvent);
       clearInterval(ping);
+      lifecycle.clientDisconnected();
     });
   });
+
+  /** Lets a second copy of the exe recognise a running instance and reuse it. */
+  app.get('/api/health', async () => ({ app: APP_ID, pid: process.pid, data_dir: DATA_DIR, window_pid: appState.windowPid }));
 
   // ----- claims -----
   const benefitSchema = z.enum(['deductible', 'copay']);
@@ -212,7 +218,7 @@ export async function registerApi(app: FastifyInstance): Promise<void> {
     const s = getSettings();
     const creds = credentialStatus();
     const lines: string[] = [];
-    lines.push('HRA Automated Submission Tool — support export');
+    lines.push('2026 HRA Automated Submission Tool — support export');
     lines.push(`Exported: ${nowIso()}`);
     lines.push(`Platform: ${process.platform} ${os.release()} | Node ${process.version} | packaged: ${IS_SEA}`);
     lines.push(`Data folder: ${DATA_DIR}`);

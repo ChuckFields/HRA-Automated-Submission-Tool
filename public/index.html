@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HRA Automated Submission Tool</title>
+  <title>2026 HRA Automated Submission Tool</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>HRA Automated Submission Tool</h1>
+      <h1>2026 HRA Automated Submission Tool</h1>
       <span id="plan-badge" class="muted"></span>
     </div>
     <nav class="tabs" id="tabs">
@@ -39,6 +39,12 @@
           <li><b>Prefills the Summit claim form</b> for a chosen EOB, with the PDF attached. You look it over and click Submit yourself. <b>The tool never submits a claim on its own.</b></li>
         </ul>
 
+        <div class="callout warn">
+          <b>Review every claim before you submit it.</b> The tool fills in the Summit form; you are the one filing the claim.
+          Before clicking <b>Submit Claim</b>, check the claimant, the service dates, the amount, the category, and that the attached
+          PDF is the right EOB. If anything looks off, close the window and nothing is filed. Alera decides what gets paid, not this tool.
+        </div>
+
         <h2>How the money works</h2>
         <p>The HRA has two separate benefits, and each EOB can be filed against one or both:</p>
         <table class="guide-table">
@@ -57,7 +63,7 @@
           <li>Click <b>Fetch claims from IBX</b>. An Edge window opens and logs in. If IBX asks for a verification code, type it in that window; the tool waits for you. It then reads who is covered and downloads every claim with its EOB (medical) or Proof of Claim (pharmacy).</li>
           <li>Click <b>Sync Summit submissions</b>. Same idea: a window opens, you enter the emailed or texted code when asked. The tool reads your transaction history, matches it to the EOBs, and detects which plan you're on.</li>
           <li>The <b>Claims tab</b> unlocks. Each row shows the EOB, whether it qualifies, the expected payout, and a <b>Prefill</b> button for the deductible and/or copay part.</li>
-          <li>Click Prefill, check the values, and confirm. Summit opens with the form filled in and the EOB attached. Review it, choose how you want to be paid, and click <b>Submit Claim</b> yourself. The tool records it and later syncs the approval and payment.</li>
+          <li>Click Prefill, check the values, and confirm. Summit opens with the form filled in and the EOB attached. <b>Review every field against the EOB</b>, choose how you want to be paid, and click <b>Submit Claim</b> yourself. The tool records it and later syncs the approval and payment.</li>
           <li>Repeat whenever new EOBs arrive. Fetch only downloads what's new or changed.</li>
         </ol>
 
@@ -66,6 +72,16 @@
           <li>The <b>Logs tab</b> shows what each job is doing and why one failed, with a screenshot when a website didn't behave.</li>
           <li>Jobs run one at a time. If one is waiting for you, a pill appears at the top right.</li>
           <li>Everything lives in a folder on this computer. <b>Delete everything</b> on the Setup tab wipes it; nothing on IBX or Summit is changed.</li>
+        </ul>
+
+        <h2>Please read: what you are responsible for</h2>
+        <ul>
+          <li><b>This is a personal project</b> written by a coworker to save time. It is not provided, endorsed or supported by Flexible Informatics, Independence Blue Cross, Alera Group or DataPath (Summit). It comes as-is, with no warranty of any kind. Use it at your own risk.</li>
+          <li><b>You file every claim.</b> The tool prefills the form and stops. When you click Submit Claim you are the one submitting it and accepting Summit's terms, exactly as if you had typed it in by hand. You are responsible for its accuracy, and for not filing a claim twice.</li>
+          <li><b>Eligibility and payout figures are estimates</b> based on the plan documents and the claim data IBX provides. They can be wrong, for example if a claim is adjusted later. The plan documents govern, and Alera's determination is final.</li>
+          <li><b>It logs in as you.</b> It uses your own IBX and Summit credentials to do what you could do in a browser, and it only talks to those two sites. Automated access may be subject to those sites' terms of use. Stop using it if either site objects.</li>
+          <li><b>Your data is your responsibility.</b> EOBs, the database and your encrypted logins live in a folder on this computer and nowhere else. Protect this computer the way you would protect printed medical records, and use <b>Delete everything</b> when you are done.</li>
+          <li><b>Not advice.</b> Nothing here is tax, legal or benefits advice. For questions about what the plan covers, contact Alera or HR.</li>
         </ul>
       </div>
     </section>
