@@ -125,6 +125,29 @@ export function benefitOfActivityRow(row: SummitActivity, claim: { copay_cents: 
   return 'deductible';
 }
 
+/**
+ * An "unconfirmed" prefill (window closed or timed out without a confirmation page) is settled by what Summit
+ * shows. If, after matching, Summit has no transaction for that claim and benefit and the prefill is more than
+ * ten minutes old, nothing was filed: cancel it so the claim is ready to prefill again.
+ */
+export function resolveUnconfirmed(log: (l: string) => void): number {
+  const activity = listSummitActivity();
+  const claims = listClaims();
+  let resolved = 0;
+  for (const s of listSubmissions()) {
+    if (s.status !== 'unconfirmed') continue;
+    const ageMs = Date.now() - Date.parse(s.created_at ?? '') || Number.MAX_SAFE_INTEGER;
+    if (ageMs < 10 * 60_000) continue;
+    const claim = claims.find((c) => c.claim_number === s.claim_number) ?? null;
+    const inSummit = activity.some((a) => a.matched_claim_number === s.claim_number && benefitOfActivityRow(a, claim) === s.benefit);
+    if (inSummit) continue;
+    updateSubmission(s.id, { status: 'cancelled', status_checked_at: nowIso() });
+    resolved += 1;
+    log(`Summit has no ${s.benefit} claim for ${s.claim_number}; the unconfirmed prefill was not filed, so it is ready again`);
+  }
+  return resolved;
+}
+
 /** Make sure the matched claim has a submission row (for the right benefit) reflecting what Summit shows. */
 export function syncSubmissionFromActivity(row: SummitActivity, log: (l: string) => void): void {
   const claimNumber = row.matched_claim_number!;
@@ -241,6 +264,7 @@ export async function syncSummitJob(job: JobContext): Promise<string> {
     job.log(`Summit shows ${rows.length} transactions`);
     for (const r of rows) upsertSummitActivity(r);
     const m = matchActivity(job.log);
+    resolveUnconfirmed(job.log);
 
     await step(job, session.page, 'Read claimant list from the claim form', async () => {
       await session.page.goto(summitUrl(cfg.paths.claimForm), { waitUntil: 'domcontentloaded' });
