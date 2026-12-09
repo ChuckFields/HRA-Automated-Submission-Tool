@@ -64,7 +64,7 @@ export function matchActivity(log: (l: string) => void): { matched: number; unma
       continue;
     }
     const raw = rawOf(row);
-    const benefit = cfg.benefitOfCategory(raw['Service Category'] ?? null);
+    const benefit = cfg.benefitOfActivity(raw);
     let claimNumber: string | null = null;
     let method: string | null = null;
 
@@ -113,14 +113,34 @@ export function matchActivity(log: (l: string) => void): { matched: number; unma
   return { matched, unmatched };
 }
 
+/** The benefit a transaction was filed under, falling back to whichever of the claim's amounts it matches. */
+export function benefitOfActivityRow(row: SummitActivity, claim: { copay_cents: number; deductible_cents: number } | null): Benefit {
+  const raw = rawOf(row);
+  const fromRow = cfg.benefitOfActivity(raw);
+  if (fromRow) return fromRow;
+  if (claim && row.amount_cents !== null) {
+    if (row.amount_cents === claim.copay_cents && row.amount_cents !== claim.deductible_cents) return 'copay';
+    if (row.amount_cents === claim.deductible_cents && row.amount_cents !== claim.copay_cents) return 'deductible';
+  }
+  return 'deductible';
+}
+
 /** Make sure the matched claim has a submission row (for the right benefit) reflecting what Summit shows. */
 export function syncSubmissionFromActivity(row: SummitActivity, log: (l: string) => void): void {
   const claimNumber = row.matched_claim_number!;
   const raw = rawOf(row);
-  const benefit: Benefit = cfg.benefitOfCategory(raw['Service Category'] ?? null) ?? 'deductible';
+  const claim = listClaims().find((c) => c.claim_number === claimNumber) ?? null;
+  const benefit: Benefit = benefitOfActivityRow(row, claim);
   const status = mapSummitStatus(row.status);
-  const subs = listSubmissions().filter((s) => s.claim_number === claimNumber && s.benefit === benefit && s.status !== 'cancelled');
-  const existing = subs.find((s) => s.summit_claim_id && s.summit_claim_id === row.summit_claim_id) ?? subs.at(-1);
+  const all = listSubmissions().filter((s) => s.claim_number === claimNumber && s.status !== 'cancelled');
+  // A row already tied to this Summit transaction wins even if an earlier sync filed it under the wrong benefit.
+  const byId = row.summit_claim_id ? all.find((s) => s.summit_claim_id === row.summit_claim_id) : undefined;
+  if (byId && byId.benefit !== benefit) {
+    updateSubmission(byId.id, { benefit });
+    log(`Corrected Summit #${row.summit_claim_id} for claim ${claimNumber}: it is a ${benefit} claim, not ${byId.benefit}`);
+  }
+  const subs = all.filter((s) => s.benefit === benefit);
+  const existing = byId ?? subs.at(-1);
   const approved = raw['Approved Amount'] ? parseMoney(raw['Approved Amount']) : null;
   const paymentMethod = raw['Payment Method'] ?? null;
   if (existing) {

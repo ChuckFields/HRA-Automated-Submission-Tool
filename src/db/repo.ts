@@ -226,7 +226,7 @@ export function createSubmission(s: {
   return getSubmission(Number(r.lastInsertRowid))!;
 }
 
-export function updateSubmission(id: number, patch: Partial<Pick<Submission, 'status' | 'summit_claim_id' | 'submitted_at' | 'status_checked_at' | 'approved_cents' | 'payment_method' | 'amount_cents'>>): void {
+export function updateSubmission(id: number, patch: Partial<Pick<Submission, 'benefit' | 'status' | 'summit_claim_id' | 'submitted_at' | 'status_checked_at' | 'approved_cents' | 'payment_method' | 'amount_cents'>>): void {
   const sets: string[] = [];
   const vals: unknown[] = [];
   for (const [k, v] of Object.entries(patch)) {

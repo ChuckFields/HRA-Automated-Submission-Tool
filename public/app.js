@@ -442,6 +442,9 @@
     if (document.activeElement !== $('#c-sum-user')) $('#c-sum-user').value = app.credentials.summitUser || '';
     credStatus('ibx', app.credentials.ibx);
     credStatus('summit', app.credentials.summit);
+    // The password itself is never sent back to the page, so say what the empty box means.
+    $('#c-ibx-pass').placeholder = app.credentials.ibx ? 'Saved. Type here only to change it' : '';
+    $('#c-sum-pass').placeholder = app.credentials.summit ? 'Saved. Type here only to change it' : '';
     $('#data-dir').textContent = app.data_dir;
     $('#link-ibx').href = s.ibx_member_url;
     $('#link-summit').href = s.summit_base_url.replace(/\/+$/, '') + '/login';
@@ -661,8 +664,12 @@
         const i = state.jobs.findIndex((j) => j.id === data.job.id);
         if (i >= 0) state.jobs[i] = data.job; else state.jobs.unshift(data.job);
         renderJobs();
-        if (['succeeded', 'failed'].includes(data.job.status)) { reloadState(); reloadClaims(); }
-        else { state.app.busy = true; renderHeader(); }
+        if (['succeeded', 'failed'].includes(data.job.status)) {
+          reloadState();
+          reloadClaims();
+          // Re-read the list so a missed event can never leave the "Job running" pill up.
+          api('/api/jobs').then((jobs) => { state.jobs = jobs; renderJobs(); }).catch(() => undefined);
+        } else { state.app.busy = true; renderHeader(); }
       }
     };
     es.onerror = () => setTimeout(() => { if (es.readyState === EventSource.CLOSED) connectEvents(); }, 3000);

@@ -77,6 +77,19 @@ Showing 1-2 of 2
 Page 1 of 1
 My Expenses by Category`;
 
+describe('benefit of a Summit transaction', () => {
+  it('uses the category when Summit still shows ours', () => {
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Copays', 'Service Code': 'Copay% reimbursement', Account: 'MERP' })).toBe('copay');
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Deductible', 'Service Code': 'Medical Service', Account: 'HRA' })).toBe('deductible');
+  });
+  it('falls back to the account and code once Alera has re-filed the claim', () => {
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Medical', 'Service Code': 'CoPay', Account: 'MERP' })).toBe('copay');
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Medical', 'Service Code': 'RX/Pharmacy', Account: 'MERP' })).toBe('copay');
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Medical', 'Service Code': 'Medical Service', Account: 'HRA' })).toBe('deductible');
+    expect(summitConfig.benefitOfActivity({ 'Service Category': 'Medical', 'Service Code': 'Something else' })).toBeNull();
+  });
+});
+
 describe('Summit transactions parser', () => {
   it('parses expanded rows from the live page layout', () => {
     const rows = parseActivityText(SAMPLE);

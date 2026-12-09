@@ -95,6 +95,24 @@ export const summitConfig = {
   },
 
   /**
+   * Which MERP benefit a Summit transaction belongs to. Alera re-files approved claims under its own labels
+   * (category "Medical", code "CoPay" or "RX/Pharmacy"), so the category alone is not enough. The account the
+   * money came from is the most reliable sign: deductible claims pay from the HRA account, copays from the
+   * "Additional CoPay Reimb (MERP)" account.
+   */
+  benefitOfActivity(raw: Record<string, string>): Benefit | null {
+    const byCategory = summitConfig.benefitOfCategory(raw['Service Category'] ?? null);
+    if (byCategory) return byCategory;
+    const account = (raw['Account'] ?? '').toLowerCase();
+    if (/copay|merp/.test(account)) return 'copay';
+    if (/\bhra\b/.test(account)) return 'deductible';
+    const code = (raw['Service Code'] ?? '').toLowerCase();
+    if (/copay|co-pay|rx|pharmac/.test(code)) return 'copay';
+    if (/medical service|deductible/.test(code)) return 'deductible';
+    return null;
+  },
+
+  /**
    * After the user clicks Submit: the form page goes away or the portal shows a success message.
    * Returns the Summit claim number when visible, '' when confirmed without one, null when not confirmed.
    */
