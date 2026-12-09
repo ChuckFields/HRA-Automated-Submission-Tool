@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { createSubmission, currentEobFile, getClaim, getSettings, listMembers, submissionsForClaim, updateSubmission } from '../db/repo.js';
-import { launchPortal } from '../portals/shared/browser.js';
+import { launchPortal, type PortalSession } from '../portals/shared/browser.js';
 import { summitConfig as cfg } from '../portals/summit/config.js';
 import { ensureSummitLoggedIn } from '../portals/summit/session.js';
 import { prefillClaimForm, waitForUserSubmit, type PrefillPayload } from '../portals/summit/submit.js';
@@ -116,9 +116,11 @@ export async function prefillJob(job: JobContext): Promise<string> {
     job_run_id: job.id,
   });
 
-  const session = await launchPortal('summit', job);
+  // Launch inside the try so a failed browser start cancels the submission row instead of leaving it "Unconfirmed".
+  let session: PortalSession | null = null;
   let ok = false;
   try {
+    session = await launchPortal('summit', job);
     await ensureSummitLoggedIn(session.page, job);
     await prefillClaimForm(session.page, job, plan.payload);
     job.waitingForUser(`The ${BENEFIT_WORD[benefit]} claim is filled in. Check it in the browser window, then click Submit Claim yourself. This app never clicks Submit.`);
@@ -137,6 +139,6 @@ export async function prefillJob(job: JobContext): Promise<string> {
     updateSubmission(submission.id, { status: 'cancelled' });
     throw err;
   } finally {
-    await session.finish(ok);
+    await session?.finish(ok);
   }
 }
