@@ -295,7 +295,7 @@
         const st = rowStatus(r);
         const open = BENEFITS.some((b) => !r.submissions[b] && r.eligibility[`submit_${b}`]);
         const subs = BENEFITS.map((b) => r.submissions[b]).filter(Boolean);
-        if (f.status === 'todo' && !open) return false;
+        if (f.status === 'todo' && !open && !subs.some((x) => x.status === 'unconfirmed')) return false;
         if (['qualifies', 'accumulates', 'needs_review', 'not_eligible'].includes(f.status) && !(st.kind === 'eligibility' && st.status === f.status)) return false;
         if (f.status === 'unconfirmed' && !subs.some((x) => x.status === 'unconfirmed')) return false;
         if (f.status === 'submitted' && !subs.some((x) => ['submitted', 'pending', 'unknown'].includes(x.status))) return false;

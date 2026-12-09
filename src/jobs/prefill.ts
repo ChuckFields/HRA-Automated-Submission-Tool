@@ -133,8 +133,13 @@ export async function prefillJob(job: JobContext): Promise<string> {
       return `Submitted ${BENEFIT_WORD[benefit]} claim to Summit${result.summitId ? ` (Summit #${result.summitId})` : ''} for ${formatCents(plan.amount_cents)}`;
     }
     job.resume();
-    const why = result.outcome === 'closed' ? 'the browser window was closed' : 'no confirmation was seen within 15 minutes';
-    return `Form was filled but ${why}. If you did submit it, click "I submitted it" on the claim row; otherwise click "I cancelled".`;
+    if (result.outcome === 'closed' && !result.submitClicked) {
+      // Submit Claim was never clicked, so nothing reached Alera. Put the claim straight back.
+      updateSubmission(submission.id, { status: 'cancelled' });
+      return 'The browser window was closed before Submit Claim was clicked, so nothing was filed. The claim is ready to prefill again.';
+    }
+    const why = result.outcome === 'closed' ? 'the browser window was closed after Submit Claim was clicked' : 'no confirmation was seen within 15 minutes';
+    return `Form was filled but ${why}. If you did submit it, click "I submitted it" on the claim row; otherwise click "I cancelled". The next Summit sync will also sort it out.`;
   } catch (err) {
     updateSubmission(submission.id, { status: 'cancelled' });
     throw err;

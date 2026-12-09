@@ -133,21 +133,55 @@ export async function prefillClaimForm(page: Page, job: JobContext, p: PrefillPa
  * Wait for the user to click Submit (or give up). Resolves with the Summit claim id when the
  * confirmation is seen, null when the browser was closed or the wait timed out.
  */
-export async function waitForUserSubmit(page: Page, job: JobContext, timeoutMs: number): Promise<{ outcome: 'submitted' | 'closed' | 'timeout'; summitId: string | null }> {
+export interface UserSubmitResult {
+  outcome: 'submitted' | 'closed' | 'timeout';
+  summitId: string | null;
+  /** True once the user clicked a "Submit Claim" button, even if no confirmation page was seen afterwards. */
+  submitClicked: boolean;
+}
+
+/**
+ * Records in the page whether any "Submit Claim" button was clicked. Installed on every poll because a full
+ * navigation would drop it; the flag itself is read back and remembered on our side.
+ */
+async function pollSubmitClicked(page: Page): Promise<boolean> {
+  return page
+    .evaluate(() => {
+      const w = window as unknown as { __hraSubmitClicked?: boolean; __hraSubmitWatch?: boolean };
+      if (!w.__hraSubmitWatch) {
+        w.__hraSubmitWatch = true;
+        document.addEventListener(
+          'click',
+          (e) => {
+            const el = (e.target as HTMLElement | null)?.closest('button, input[type="submit"], a');
+            const text = (el?.textContent || (el as HTMLInputElement | null)?.value || '').trim();
+            if (/submit\s*claim/i.test(text)) w.__hraSubmitClicked = true;
+          },
+          true,
+        );
+      }
+      return Boolean(w.__hraSubmitClicked);
+    })
+    .catch(() => false);
+}
+
+export async function waitForUserSubmit(page: Page, job: JobContext, timeoutMs: number): Promise<UserSubmitResult> {
   const deadline = Date.now() + timeoutMs;
+  let submitClicked = false;
   while (Date.now() < deadline) {
-    if (page.isClosed()) return { outcome: 'closed', summitId: null };
+    if (page.isClosed()) return { outcome: 'closed', summitId: null, submitClicked };
     try {
+      if (!submitClicked) submitClicked = await pollSubmitClicked(page);
       const id = await cfg.detectConfirmation(page, cfg.paths.claimForm);
       if (id !== null) {
         await sleep(1500);
         await screenshot(job, page, 'confirmation');
-        return { outcome: 'submitted', summitId: id || null };
+        return { outcome: 'submitted', summitId: id || null, submitClicked: true };
       }
     } catch {
       /* navigation in progress */
     }
-    await sleep(1500);
+    await sleep(1000);
   }
-  return { outcome: 'timeout', summitId: null };
+  return { outcome: 'timeout', summitId: null, submitClicked };
 }
