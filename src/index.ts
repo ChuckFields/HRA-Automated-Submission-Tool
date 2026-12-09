@@ -15,11 +15,12 @@ import { getAsset } from './web/assets.js';
 import {
   APP_ID,
   acquireInstanceLock,
+  appProfilePrefix,
   appState,
   cleanupAppProfiles,
-  focusAppWindowWithRetry,
+  focusAppWindowsWithRetry,
+  launchAppWindow,
   lifecycle,
-  openAppWindow,
   openDefaultBrowser,
   processAlive,
   type AppWindow,
@@ -90,14 +91,19 @@ async function freePort(start: number): Promise<number> {
   throw new Error('No free port found');
 }
 
+interface RunningInstance {
+  url: string;
+  dataDir: string;
+}
+
 /** If another copy of this app already owns `port`, describe it so we can hand over to it instead of starting again. */
-async function runningInstance(port: number): Promise<{ url: string; windowPid: number | null } | null> {
+async function runningInstance(port: number): Promise<RunningInstance | null> {
   try {
     const url = `http://127.0.0.1:${port}`;
     const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return null;
-    const body = (await res.json()) as { app?: string; window_pid?: number | null };
-    return body.app === APP_ID ? { url, windowPid: body.window_pid ?? null } : null;
+    const body = (await res.json()) as { app?: string; data_dir?: string };
+    return body.app === APP_ID ? { url, dataDir: body.data_dir ?? DATA_DIR } : null;
   } catch {
     return null;
   }
@@ -116,9 +122,13 @@ async function handOverToRunningInstance(port: number, waitMs: number, ownerPid:
     existing = await runningInstance(port);
   }
   if (!existing) return false;
-  const focused = existing.windowPid ? await focusAppWindowWithRetry(existing.windowPid) : false;
-  console.log(`Already running at ${existing.url}; ${focused ? 'brought its window to the front' : 'opening a window to it'}`);
-  if (!focused && !openAppWindow(existing.url, port, { detached: true })) openDefaultBrowser(existing.url);
+  // Any window from any launch of this app qualifies; they all live under the same profile prefix.
+  const focused = await focusAppWindowsWithRetry(appProfilePrefix(existing.dataDir));
+  console.log(`Already running at ${existing.url}; ${focused ? 'brought its window to the front' : 'it has no window, opening one'}`);
+  if (!focused) {
+    const win = await launchAppWindow(existing.url, port, console.log, { detached: true });
+    if (!win) openDefaultBrowser(existing.url);
+  }
   return true;
 }
 
@@ -205,49 +215,48 @@ async function main(): Promise<void> {
   }
 
   let win: AppWindow | null = null;
+  let watch: NodeJS.Timeout | null = null;
   lifecycle.onShutdown = async (reason) => {
     console.log(`Shutting down: ${reason}`);
     // Let a relaunch proceed straight away; everything below is cleanup.
     releaseLock?.();
     releaseLock = null;
+    if (watch) clearInterval(watch);
     setTimeout(() => process.exit(0), 8000).unref();
     const id = runner.currentJobId();
     if (id !== null) await runner.cancel(id).catch(() => undefined);
-    if (win && win.child.exitCode === null) {
+    if (win && processAlive(win.pid)) {
       try {
-        win.child.kill();
+        process.kill(win.pid);
       } catch {
         /* already gone */
       }
     }
     // Closing waits for open keep-alive connections; do not let that hold the exit up.
     await Promise.race([app.close().catch(() => undefined), new Promise((r) => setTimeout(r, 1500))]);
-    if (win) cleanupAppProfiles(null);
+    cleanupAppProfiles(null);
     process.exit(0);
   };
 
-  win = openAppWindow(url, port);
+  // Arm first: if the window never connects, the server still exits instead of lingering invisibly.
+  lifecycle.arm(45_000);
+  win = await launchAppWindow(url, port, console.log);
   if (win) {
-    const { browser, child, profileDir } = win;
-    appState.windowPid = child.pid ?? null;
-    console.log(`Opened the dashboard in a ${browser.name} app window`);
-    cleanupAppProfiles(profileDir);
-    const startedAt = Date.now();
-    child.on('exit', (code) => {
-      if (Date.now() - startedAt < 3000 && lifecycle.clientCount === 0) {
-        // With a fresh profile this means the browser failed to start at all; show the page some other way.
-        console.log(`${browser.name} exited straight away (code ${code}); opening the default browser instead`);
-        appState.windowPid = null;
-        openDefaultBrowser(url);
-        return;
+    appState.windowPid = win.pid;
+    appState.profileDir = win.profileDir;
+    console.log(`Opened the dashboard in a ${win.browser.name} app window (browser pid ${win.pid}, ${since()})`);
+    cleanupAppProfiles(win.profileDir);
+    const pid = win.pid;
+    watch = setInterval(() => {
+      if (!processAlive(pid)) {
+        if (watch) clearInterval(watch);
+        void lifecycle.shutdown('the app window was closed');
       }
-      void lifecycle.shutdown('the app window was closed');
-    });
+    }, 1000);
   } else {
-    console.log('No Edge or Chrome found; opening the default browser instead');
+    console.log('No browser would open an app window; opening the default browser instead');
     openDefaultBrowser(url);
   }
-  lifecycle.arm();
 }
 
 main().catch((err) => {
